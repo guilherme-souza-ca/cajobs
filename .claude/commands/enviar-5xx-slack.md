@@ -7,10 +7,10 @@ Use a skill `enviar-report-slack` com estes parâmetros:
 
 - Relatório: `erros-5xx-otc` (o mais recente de `reports/erros-5xx-otc/`)
 - Canal: `C0C9T85830W` (`#o2c-commercial-reports`) — use o ID direto, sem buscar o canal.
-- Título: `Report Diário De Error De Commercial - {data}` (`{data}` = data do relatório em DD/MM/AAAA). Vai sozinho no canal, entre crases; o relatório vai na thread.
+- Título: `Report Semanal De Error De Commercial - {data}` (`{data}` = data do relatório em DD/MM/AAAA). Vai sozinho no canal, entre crases; o relatório vai na thread.
 - Opções extras: `$ARGUMENTS` (ex.: `--preview` para só montar a mensagem sem enviar).
 
-Ou seja: `/enviar-report-slack erros-5xx-otc C0C9T85830W --titulo "Report Diário De Error De Commercial - {data}" $ARGUMENTS`
+Ou seja: `/enviar-report-slack erros-5xx-otc C0C9T85830W --titulo "Report Semanal De Error De Commercial - {data}" $ARGUMENTS`
 
 Se a ferramenta `Skill` não devolver as instruções da skill (ex.: só "Execute skill: enviar-report-slack"), não pare: leia `.claude/skills/enviar-report-slack/SKILL.md` com `Read` e siga o passo a passo dele com os parâmetros acima.
 

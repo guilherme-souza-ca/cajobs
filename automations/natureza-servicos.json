@@ -1,0 +1,25 @@
+{
+  "description": "Natureza da operação dos serviços: divergências legado × Nexus após troca da cidade do dono (gera o SQL de toque, não executa)",
+  "prompt": "/monitorar-natureza-servicos",
+  "model": "sonnet",
+  "timeout_minutes": 15,
+  "wait_for": {
+    "command": "bin/cadb query prod search-engine \"select 1\"",
+    "attempts": 20,
+    "interval_seconds": 30
+  },
+  "schedule": {
+    "hour": 9,
+    "minute": 0,
+    "weekdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "after": [
+    "enviar-natureza-slack"
+  ]
+}

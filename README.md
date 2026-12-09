@@ -4,8 +4,8 @@ Projeto local para **orquestrar agents e automações do Claude Code** nesta má
 
 ```
                     ┌───────────────────────── cajobs ─────────────────────────┐
- launchd (seg–sex   │  run erros-5xx-otc                                        │
-  10:00) ou manual ─┼─► claude -p "/erros-5xx production"                       │
+ launchd (seg       │  run erros-5xx-otc                                        │
+  08:30) ou manual ─┼─► claude -p "/erros-5xx production --dias 7"              │
                     │      └─ agent datadog-5xx-order-to-cash-commercial ──► Datadog APM
                     │  grava reports/erros-5xx-otc/AAAA-MM-DD_HHMMSS.md         │
                     │  after: /enviar-5xx-slack                                 │
@@ -64,6 +64,8 @@ agents/
 │   │   ├── enviar-report-slack/SKILL.md
 │   │   └── consultar-database/SKILL.md
 │   └── settings.json                   # permissões pré-aprovadas (headless)
+├── scripts/                            # scripts locais de cada usuário (*.sh não versionados)
+│   └── out/<script>/                   # saída dos scripts    (não versionado)
 ├── reports/<automação>/*.md            # relatórios gerados   (não versionado)
 ├── logs/                               # logs e history.tsv   (não versionado)
 ├── CLAUDE.md                           # instruções para o Claude neste projeto
@@ -103,7 +105,7 @@ Abra uma sessão nesta pasta (`cd ~/repos/local/agents && claude`) e use:
 
 | Comando | O que faz |
 |---|---|
-| `/erros-5xx [env]` | lista 5xx + `status:error` do `order-to-cash-commercial` nas últimas 24h, com p95/5xx dos endpoints `/price-tables` |
+| `/erros-5xx [env] [--dias N \| --de D] [--ate D]` | lista 5xx + `status:error` do `order-to-cash-commercial` nas últimas 24h (ou nos últimos N dias, ou no período), com p95/5xx dos endpoints `/price-tables` nos dias UTC completos da janela (com vários dias, p95 = mediana das p95 diárias + pior dia) |
 | `/baseline-price-tables [--de AAAA-MM-DD] [--ate AAAA-MM-DD]` | baseline do legado (`inventory`) da tabela de preço por EP — default 15/09 → 14/10/2026 |
 | `/enviar-5xx-slack [--preview]` | envia o último relatório do `erros-5xx-otc` para `#o2c-commercial-reports` |
 | `/enviar-report-slack <relatório> <canal> [--titulo "…{data}"] [--preview]` | envia qualquer relatório para qualquer canal/DM |
@@ -137,13 +139,14 @@ Cada automação é um JSON em `automations/`:
 | `timeout_minutes` | não | default `15`; estourou → relatório `FALHOU (timeout)` |
 | `schedule` | não | `hour`, `minute`, `weekdays` (0/7=dom, 1=seg … 6=sab; omitido = todo dia). Sem `schedule` = só manual |
 | `after` | não | slash commands executados depois que o relatório é gravado (inclusive em falha) |
+| `wait_for` | não | `{ "command": "…", "attempts": 20, "interval_seconds": 30 }`: comando que precisa passar antes do `claude -p` (ex.: `bin/cadb query prod <serviço> "select 1"` para esperar a VPN). Tenta de novo a cada `interval_seconds` até `attempts` vezes; se não passar → relatório `FALHOU (pré-requisito)` com o último erro, sem chamar o `claude` |
 
 ### Automações
 
 | Automação | Agenda | O que faz |
 |---|---|---|
 | `baseline-price-tables` | manual | baseline do legado da tabela de preço (`cajobs run baseline-price-tables`) |
-| `erros-5xx-otc` | seg–sex 10:00 | checa erros e p95/5xx de `/price-tables` do `order-to-cash-commercial` em `production` e publica em `#o2c-commercial-reports` com o título `Report Diário De Error De Commercial - DD/MM/AAAA` |
+| `erros-5xx-otc` | seg 08:30 | checa os erros dos últimos 7 dias (`--dias 7`) e a p95/5xx de `/price-tables` do `order-to-cash-commercial` em `production` e publica em `#o2c-commercial-reports` com o título `Report Semanal De Error De Commercial - DD/MM/AAAA` |
 
 ### Criando uma nova automação
 
@@ -154,6 +157,17 @@ Cada automação é um JSON em `automations/`:
 5. `cajobs run <nome>` para validar → `cajobs enable <nome>` para agendar.
 
 Para publicar no Slack, crie um command como `enviar-5xx-slack.md` apontando para a skill `enviar-report-slack` com relatório, canal e título, e coloque-o no `after` da automação.
+
+## Scripts locais (`scripts/`)
+
+Pasta para scripts que cada pessoa cria para o próprio dia a dia — levantamentos pontuais, geração de SQL para uma correção de dados, conferências pós-deploy. Não são automações nem parte do projeto compartilhado:
+
+- `scripts/*.sh` é **ignorado pelo git** — cada usuário mantém os seus; só o `scripts/.gitkeep` é versionado para a pasta existir.
+- A saída vai para `scripts/out/<nome-do-script>/` (também ignorada). Use uma subpasta por script e, quando fizer sentido, por ambiente (ex.: `scripts/out/reativar-servicos-default/prod/`).
+- Para ler bancos, use `bin/cadb query` (somente leitura). Se o script gerar SQL de escrita, ele só **gera o arquivo**: a execução fica com quem tem a credencial de escrita, fora do script.
+- O que sai em `scripts/out/` pode conter dados de produção (ids, tenants). Por isso a pasta não é versionada — não copie esse conteúdo para dentro do repo, que é público.
+
+Dica: ler o caminho do `cadb` de uma variável (`CADB="${CADB:-$ROOT/bin/cadb}"`) permite testar o script contra um ambiente local trocando só o executável.
 
 ## Saídas
 
@@ -211,7 +225,7 @@ O Claude só usa `cadb query|list|status` (liberados no `settings.json`), sempre
 
 | Situação | O que acontece / o que fazer |
 |---|---|
-| Mac dormindo no horário | o launchd roda **uma vez ao acordar** |
+| Mac dormindo no horário | o launchd roda **uma vez ao acordar**, inclusive num despertar de manutenção de poucos segundos, sem VPN nem rede confiável. Automação que depende de banco/VPN deve usar `wait_for` |
 | Mac desligado ou usuário deslogado | a execução do horário é perdida |
 | `status: OK` mas relatório sem dados | `OK` só indica que o `claude` terminou com exit 0 — leia o relatório; geralmente é permissão (projeto não confiável ou tool fora do `allow`) |
 | Log com `Ignoring … permissions.allow … not been trusted` | rode `claude` nesta pasta e aceite o diálogo de confiança |
@@ -219,6 +233,7 @@ O Claude só usa `cadb query|list|status` (liberados no `settings.json`), sempre
 | `já está em execução (lock …)` | outra execução em andamento; se um processo morreu à força, apague `.locks/<nome>` |
 | `cajobs: command not found` | confira o link em `~/.local/bin/cajobs` |
 | `cadb: sem login válido no Vault de '<env>'` | `cadb login <env>` (VPN ligada) |
+| `psql: … timeout expired` | sem rota até o banco: VPN desligada ou Mac sem rede |
 | `cadb: host … não preenchido` | complete `~/.config/cajobs/databases.json` |
 | Testar o agendamento sem esperar | `launchctl kickstart -k gui/$(id -u)/com.local.agents.<nome>` |
 

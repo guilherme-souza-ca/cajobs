@@ -125,14 +125,47 @@ cmd_run() {
   echo "▶ $name: executando (timeout ${timeout_min}min)…" >&2
 
   cd "$ROOT" || die "não consegui entrar em $ROOT"
-  # perl alarm: timeout portátil (macOS não tem `timeout`); SIGALRM => rc 142
-  perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$((timeout_min * 60))" \
-    claude -p "$prompt" --model "$model" --output-format text </dev/null >"$out" 2>>"$log"
-  rc=$?
+
+  # pré-requisito opcional ("wait_for"): comando que precisa passar antes do claude (ex.: a VPN até
+  # o banco). O launchd roda o job perdido no próximo despertar do Mac, inclusive no despertar de
+  # manutenção, que dura segundos e não tem VPN. Conta tentativas, não relógio: com o Mac dormindo
+  # o processo fica congelado e não gasta tentativa; quando o Mac acorda de verdade, segue tentando.
+  local wait_cmd wait_tries wait_interval wait_err wait_ok=1 i=1
+  wait_cmd="$(jq -r '.wait_for.command // empty' "$f")"
+  if [ -n "$wait_cmd" ]; then
+    wait_tries="$(jq -r '.wait_for.attempts // 20' "$f")"
+    wait_interval="$(jq -r '.wait_for.interval_seconds // 30' "$f")"
+    wait_err="$(mktemp)"
+    until bash -c "$wait_cmd" >/dev/null 2>"$wait_err"; do
+      echo "[$(date '+%Y-%m-%d %H:%M:%S')] pré-requisito falhou (tentativa $i/$wait_tries): $(tail -1 "$wait_err")" >>"$log"
+      if [ "$i" -ge "$wait_tries" ]; then wait_ok=0; break; fi
+      i=$((i + 1))
+      sleep "$wait_interval"
+    done
+    [ "$wait_ok" -eq 1 ] && [ "$i" -gt 1 ] && echo "[$(date '+%Y-%m-%d %H:%M:%S')] pré-requisito OK na tentativa $i" >>"$log"
+  fi
+
+  if [ "$wait_ok" -eq 1 ]; then
+    # perl alarm: timeout portátil (macOS não tem `timeout`); SIGALRM => rc 142
+    perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$((timeout_min * 60))" \
+      claude -p "$prompt" --model "$model" --output-format text </dev/null >"$out" 2>>"$log"
+    rc=$?
+  else
+    rc=75
+    {
+      echo "O pré-requisito \`$wait_cmd\` não passou em $wait_tries tentativas, então a automação não rodou. Último erro:"
+      echo
+      echo '```'
+      tail -5 "$wait_err"
+      echo '```'
+    } >"$out"
+  fi
+  [ -n "$wait_cmd" ] && rm -f "$wait_err"
 
   case "$rc" in
     0) status="OK" ;;
     142) status="FALHOU (timeout de ${timeout_min}min)" ;;
+    75) [ "$wait_ok" -eq 0 ] && status="FALHOU (pré-requisito)" || status="FALHOU (exit $rc)" ;;
     *) status="FALHOU (exit $rc)" ;;
   esac
 

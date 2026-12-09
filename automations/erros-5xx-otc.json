@@ -1,17 +1,13 @@
 {
-  "description": "5xx + status:error do order-to-cash-commercial e p95/5xx de /price-tables nas últimas 24h (production)",
-  "prompt": "/erros-5xx production",
+  "description": "5xx + status:error do order-to-cash-commercial nos últimos 7 dias e p95/5xx de /price-tables (production), toda segunda",
+  "prompt": "/erros-5xx production --dias 7",
   "model": "sonnet",
   "timeout_minutes": 15,
   "schedule": {
-    "hour": 10,
-    "minute": 0,
+    "hour": 8,
+    "minute": 30,
     "weekdays": [
-      1,
-      2,
-      3,
-      4,
-      5
+      1
     ]
   },
   "after": [

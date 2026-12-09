@@ -54,15 +54,19 @@ São **duas checagens complementares e sem sobreposição** (acrescente `env:<en
 
    Qualquer outro `resource_name` com `price-tables` (ex.: `/offerable`) entra na tabela como "outros".
 
-   **Janela desta seção: o último dia UTC completo** antes do fim da janela do relatório (`<D-1>T00:00:00Z` → `<D>T00:00:00Z`, onde D é a data UTC do fim). Motivo: a p95 exata da métrica só sai em buckets de `rollup(86400)`, que o Datadog alinha à meia-noite UTC. Escreva essa janela no título da seção. Faça em paralelo:
-   - **p95 (sem amostragem)** — `get_datadog_metric` em timeseries, `raw_data: true`, query `p95:trace.servlet.request{service:order-to-cash-commercial,resource_name:*price-tables*} by {resource_name}.rollup(86400)` (+ `env:<env>` no filtro). Use o ponto do dia (segundos → ms). Não use `response_format: "scalar"` nem rollup maior para p95: o resultado não corresponde à janela.
+   **Janela desta seção: os N dias UTC completos que cabem na janela do relatório**, terminando em D, a data UTC do fim (`<D-N>T00:00:00Z` → `<D>T00:00:00Z`). N = duração da janela do relatório em dias, arredondada para baixo, mínimo 1: `now-24h` → N = 1 (o último dia UTC completo); `now-7d` → N = 7; período com datas → os dias UTC completos dentro dele, mínimo 1. Motivo: a p95 exata da métrica só sai em buckets de `rollup(86400)`, que o Datadog alinha à meia-noite UTC. Escreva essa janela no título da seção. Faça em paralelo, todas as consultas nessa mesma janela:
+   - **p95 (sem amostragem)** — `get_datadog_metric` em timeseries, `raw_data: true`, query `p95:trace.servlet.request{service:order-to-cash-commercial,resource_name:*price-tables*} by {resource_name}.rollup(86400)` (+ `env:<env>` no filtro). Vem um ponto por dia (segundos → ms).
+     - N = 1: use o ponto do dia.
+     - N > 1: a p95 exata de vários dias não existe na métrica. Mostre a **mediana das p95 diárias** (só os dias com tráfego; com número par de dias, a média dos dois do meio) e o **pior dia** (a maior p95 diária, com a data UTC). Mesmo critério do baseline do legado.
+     - Não use `response_format: "scalar"` nem rollup maior para p95: o resultado não corresponde à janela (o bucket semanal do Datadog não começa no início da janela).
    - **Requisições e 5xx (sem amostragem)** — `get_datadog_metric`, `response_format: "scalar"`, `aggregator: "sum"`, query `sum:trace.servlet.request.hits{service:order-to-cash-commercial,resource_name:*price-tables*} by {resource_name,http.status_code}.as_count()` (+ env). 5xx = soma dos grupos com `http.status_code` 500–599; requisições = soma de todos. Taxa 5xx = 5xx ÷ requisições.
    - Os `resource_name` das métricas vêm normalizados (ex.: `put_/api/v1/price-tables/_id`); associe ao EP pelo método + caminho.
    - **Não** use p95 de spans nesta tabela: os spans são amostrados (ex.: 134 spans retidos para 436 requisições).
    - **Itens por requisição (EP-01/EP-04, spans amostrados, mesma janela)** — cada item do payload gera um span `PriceTableItemRepository.save` no mesmo trace. Esta é a única fonte com contagem de itens; diga no texto que é amostra e quantos POST/PUT da métrica ficaram de fora:
      1. `aggregate_spans`, query `service:order-to-cash-commercial resource_name:PriceTableItemRepository.save` (+ env), compute `COUNT` em `*`, `group_by.fields: ["trace_id"]`, `group_by.limit: 1000` → itens por trace.
-     2. `search_datadog_spans`, query `service:order-to-cash-commercial operation_name:servlet.request resource_name:("POST /api/v1/price-tables" OR "PUT /api/v1/price-tables/{id}")` (+ env), `limit: 1000`, `custom_attributes: ["http.status_code"]` → `trace_id`, `resource_name` e duração (`endtimestamp − starttimestamp`, ou `custom.duration` em ns).
+     2. Duração de cada POST/PUT por trace: dois `aggregate_spans`, um por endpoint, query `service:order-to-cash-commercial operation_name:servlet.request resource_name:"POST /api/v1/price-tables"` e depois `resource_name:"PUT /api/v1/price-tables/{id}"` (+ env), compute `MAX` em `@duration` (ns), `group_by.fields: ["trace_id"]`, `group_by.limit: 1000` → `trace_id` e duração por EP. Não liste os spans com `search_datadog_spans`: em janelas de vários dias a resposta estoura o limite de tokens.
      3. Junte por `trace_id`; trace sem `save` = 0 itens (tabela de abrangência ALL ou sem itens). Faixas: `0`, `1–50`, `51–200`, `201–1000`, `1000+`. Por faixa e por EP: requisições, p95 (nearest-rank: ordene as durações e pegue a posição ⌈0,95·n⌉) e máximo. Com n < 5, mostre só o máximo e marque a p95 como `—`.
+     4. Com N > 1 a amostra junta todos os dias da janela. Se alguma consulta dos passos 1 ou 2 devolver 1000 grupos, a amostra foi cortada no limite: diga isso no texto, e não invente o que ficou de fora.
 
 6. **Detalhe as causas** (máx. 3 traces no total, priorizando os grupos mais frequentes de A e depois de B): use `get_datadog_trace` com `only_service_entry_spans: true` para identificar se a falha nasce no próprio serviço ou num serviço/banco a jusante. Para B, diga também se o erro foi **engolido** (a requisição de entrada terminou 2xx/4xx apesar da span com erro).
 
@@ -94,10 +98,14 @@ São **duas checagens complementares e sem sobreposição** (acrescente `env:<en
 ### Causa provável
 <1–3 linhas por grupo principal, citando o trace analisado; para B, se o erro foi engolido ou propagado>
 
-### Latência e 5xx — /price-tables (<D-1> 00:00 → <D> 00:00 UTC)
+### Latência e 5xx — /price-tables (<D-N> 00:00 → <D> 00:00 UTC)
+Com N = 1:
 | EP | endpoint | requisições | p95 (ms) | 5xx | taxa 5xx |
 |---|---|---|---|---|---|
-<EP-01 … EP-08 nessa ordem (endpoint sem tráfego na janela: requisições 0 e demais colunas `—`), depois "outros">
+Com N > 1 (uma linha antes da tabela: "p95 = mediana das p95 diárias da métrica, sem amostragem; pior dia = maior p95 diária"):
+| EP | endpoint | requisições | p95 mediana diária (ms) | pior dia p95 (ms) | 5xx | taxa 5xx |
+|---|---|---|---|---|---|---|
+<EP-01 … EP-08 nessa ordem (endpoint sem tráfego na janela: requisições 0 e demais colunas `—`), depois "outros". Pior dia no formato `412 (03/12)`.>
 
 #### POST/PUT por quantidade de itens (spans amostrados: <n spans> de <n requisições da métrica>)
 | EP | itens | requisições | p95 (ms) | máx (ms) |

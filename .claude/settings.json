@@ -11,7 +11,8 @@
       "mcp__claude_ai_Slack__slack_send_message",
       "Bash(bin/cadb query:*)",
       "Bash(bin/cadb list)",
-      "Bash(bin/cadb status)"
+      "Bash(bin/cadb status)",
+      "Bash(scripts/monitor-natureza-servicos.sh plano:*)"
     ]
   }
 }

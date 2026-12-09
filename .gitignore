@@ -5,3 +5,5 @@ logs/
 .DS_Store
 config/databases.json
 *.local.json
+scripts/out/
+scripts/*.sh
