@@ -1,13 +1,13 @@
 # agents
 
-Projeto local de agents do Claude Code para automações de observabilidade (Datadog).
+Projeto local de agents do Claude Code para automações de observabilidade (Datadog) e de consistência de dados entre o legado e o Nexus (bancos via `bin/cadb`).
 
 ## Estrutura
 
 - `.claude/agents/*.md` — subagents do projeto (carregados ao abrir o Claude Code neste diretório).
-- `.claude/commands/*.md` — prompts prontos (slash commands) que disparam os agents. Ex.: `/erros-5xx [env] [--dias N]`, `/enviar-5xx-slack [--preview]` (último report do `erros-5xx-otc` → `#o2c-commercial-reports`), `/monitorar-natureza-servicos [--dias N | --desde AAAA-MM-DD]` (natureza dos serviços, legado × Nexus).
+- `.claude/commands/*.md` — prompts prontos (slash commands) que disparam os agents. Ex.: `/erros-5xx [env] [--dias N]`, `/enviar-5xx-slack [--preview]` (último report do `erros-5xx-otc` → `#o2c-commercial-reports`), `/monitorar-natureza-servicos [--dias N | --desde AAAA-MM-DD]` (natureza dos serviços, legado × Nexus), `/enviar-natureza-slack [--preview]` (último report do `natureza-servicos` → `#commercial-divergencias-alerts`).
 - `.claude/skills/*/SKILL.md` — skills do projeto. Ex.: `/enviar-report-slack <relatório> <canal> [--preview]`.
-- `.claude/settings.json` — permissões pré-aprovadas: ferramentas **de leitura** do MCP `claude.ai Datadog` (spans, traces e `get_datadog_metric`) + busca de canais e envio de mensagem do `claude.ai Slack` (usado pela skill `enviar-report-slack`).
+- `.claude/settings.json` — permissões pré-aprovadas: ferramentas **de leitura** do MCP `claude.ai Datadog` (spans, traces e `get_datadog_metric`) + busca de canais e envio de mensagem do `claude.ai Slack` (usado pela skill `enviar-report-slack`) + `bin/cadb query|list|status` + `scripts/monitor-natureza-servicos.sh plano` (só leitura).
 - `scripts/` — scripts locais de cada usuário para o dia a dia. `scripts/*.sh` e `scripts/out/` são ignorados pelo git (só o `.gitkeep` é versionado).
 
 ## Scripts locais (`scripts/`)
@@ -62,6 +62,7 @@ Cada automação é um JSON em `automations/<nome>.json`, executado em modo head
 
 - `after` (opcional): slash commands rodados em sequência depois que o relatório é gravado (mesmo efeito de `cajobs command <nome>`), inclusive quando a execução falha. Ex.: `erros-5xx-otc` usa `["enviar-5xx-slack"]` para publicar no Slack. Falha num `after` faz o `cajobs run` sair com código ≠ 0 e fica registrada em `logs/<nome>.log`.
 - `wait_for` (opcional): comando que precisa passar antes do `claude -p` (ex.: VPN até o banco). O `cajobs` tenta de novo a cada `interval_seconds` (default 30), até `attempts` vezes (default 20); se não passar, o relatório sai `FALHOU (pré-requisito)` com o último erro, sem chamar o `claude`, e o `after` roda normalmente. Conta tentativas, não tempo: com o Mac dormindo, o processo fica congelado.
+- `erros-5xx-otc` (segunda, 08:30) roda `/erros-5xx production --dias 7`: erros dos últimos 7 dias e p95/5xx de `/price-tables` nos 7 dias UTC completos. O relatório vai para o `#o2c-commercial-reports` com o título `Report Semanal De Error De Commercial - {data}` pelo `after: ["enviar-5xx-slack"]`.
 - `natureza-servicos` (dias úteis, 09:00) roda `/monitorar-natureza-servicos`, que chama o script local `scripts/monitor-natureza-servicos.sh plano`. O script fica fora do git, então essa automação só funciona na máquina de quem tem o script. Ele compara a natureza da operação dos serviços, no legado e no Nexus, das empresas cujo dono foi alterado nos últimos 3 dias. Para os divergentes, só **gera** o SQL de toque no legado, em `scripts/out/monitor-natureza-servicos/`; quem executa é o usuário, com credencial de escrita. Depois do toque, confira com `scripts/monitor-natureza-servicos.sh conferir`. A automação precisa de login válido no Vault (`cadb login prod`) e espera a VPN pelo `wait_for` (`select 1` no `search-engine`). O relatório vai para o `#commercial-divergencias-alerts` (`C0CQHPK533M`) pelo `after: ["enviar-natureza-slack"]`.
 - `schedule` omitido = só disparo manual. `weekdays`: 0/7=dom, 1=seg … 6=sab; omitido = todo dia.
 - Saída: `reports/<nome>/AAAA-MM-DD_HHMMSS.md` (cabeçalho com status). Histórico: `logs/history.tsv`. Stderr: `logs/<nome>.log`; launchd: `logs/<nome>.launchd.log`.
@@ -82,7 +83,7 @@ Teste o job pelo launchd sem esperar o horário: `launchctl kickstart -k gui/$(i
 ### Nova automação
 
 1. Agent em `.claude/agents/<agent>.md` (tools explícitas, read-only por padrão).
-2. Command em `.claude/commands/<cmd>.md` que chama o agent.
+2. Command em `.claude/commands/<cmd>.md` que chama o agent. Em `-p`, todo texto que o Claude escreve vira o relatório: o command deve proibir mensagem de espera ou de andamento (o agent pode rodar em segundo plano) e qualquer comentário fora do relatório.
 3. Tools que o agent usa no `allow` do `.claude/settings.json` — em `-p` não há prompt de permissão: tool fora do `allow` falha.
 4. `cajobs new <nome>` → editar prompt/schedule → `cajobs run <nome>` → `cajobs enable <nome>`.
 
