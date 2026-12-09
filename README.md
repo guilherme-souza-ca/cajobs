@@ -15,10 +15,11 @@ Projeto local para **orquestrar agents e automações do Claude Code** nesta má
 
 ## Funcionalidades
 
-- **Agent de erros do `order-to-cash-commercial`** — verifica no Datadog APM as respostas HTTP 5xx **e** as spans com `status:error` que não viraram 5xx (exceções tratadas, banco, chamadas a outros serviços), agrupa por endpoint/operação e tipo de erro e analisa a causa provável nos traces. Traz também a **p95 e a taxa de 5xx dos endpoints `/price-tables`** (EP-01…EP-08), com criar/editar separados por quantidade de itens. Somente leitura.
+- **Agent de erros do `order-to-cash-commercial`** — verifica no Datadog APM as respostas HTTP 5xx **e** as spans com `status:error` que não viraram 5xx (exceções tratadas, banco, chamadas a outros serviços), agrupa por endpoint/operação e tipo de erro e analisa a causa provável nos traces. Traz também a **p95 e a taxa de 5xx dos endpoints `/price-tables`** (EP-01…EP-08), com criar/editar separados por quantidade de itens. Janela de 24h, de N dias (`--dias`) ou de datas; roda toda segunda com os últimos 7 dias. Somente leitura.
 - **Baseline do legado da tabela de preço** — p95 (mediana das p95 diárias, métrica sem amostragem), requisições e 5xx do serviço `inventory` por EP equivalente, num período anterior ao Canary; `batch-add-items` por quantidade de itens.
+- **Monitoramento da natureza dos serviços** — compara, todo dia útil, a natureza da operação dos serviços no legado e no Nexus das empresas cujo dono mudou nos últimos 3 dias e, para os divergentes, só **gera** o SQL de toque no legado (quem executa é o usuário). Usa um script local fora do git (`scripts/monitor-natureza-servicos.sh`), então só roda na máquina de quem tem o script.
 - **Publicação no Slack** — skill reutilizável que envia qualquer relatório de `reports/` para qualquer canal/DM: só o **título** no canal e o **conteúdo na thread**, para não poluir o canal.
-- **CLI `cajobs`** — cadastra, executa, agenda (launchd) e acompanha automações; também roda qualquer slash command do projeto pelo terminal.
+- **CLI `cajobs`** — cadastra, executa, agenda (launchd) e acompanha automações; espera pré-requisitos como a VPN (`wait_for`) antes de rodar; também roda qualquer slash command do projeto pelo terminal.
 - **Relatórios e histórico** — cada execução gera um `.md` datado com status no cabeçalho; histórico consolidado em `logs/history.tsv`.
 
 ## Pré-requisitos
@@ -38,8 +39,9 @@ ln -s ~/repos/local/agents/bin/cajobs ~/.local/bin/cajobs
 # confiar no projeto (uma vez)
 cd ~/repos/local/agents && claude   # aceite o diálogo e saia com /exit
 
-# agendar a automação existente
+# agendar as automações
 cajobs enable erros-5xx-otc
+cajobs enable natureza-servicos   # só com o script local scripts/monitor-natureza-servicos.sh
 ```
 
 ## Estrutura
@@ -51,6 +53,7 @@ agents/
 ├── config/databases.example.json       # modelo do catálogo de hosts
 ├── automations/                        # definições das automações (JSON)
 │   ├── erros-5xx-otc.json
+│   ├── natureza-servicos.json
 │   └── baseline-price-tables.json
 ├── .claude/
 │   ├── agents/                         # subagents
@@ -59,7 +62,9 @@ agents/
 │   ├── commands/                       # slash commands (prompts prontos)
 │   │   ├── erros-5xx.md
 │   │   ├── baseline-price-tables.md
-│   │   └── enviar-5xx-slack.md
+│   │   ├── enviar-5xx-slack.md
+│   │   ├── monitorar-natureza-servicos.md
+│   │   └── enviar-natureza-slack.md
 │   ├── skills/
 │   │   ├── enviar-report-slack/SKILL.md
 │   │   └── consultar-database/SKILL.md
@@ -97,6 +102,7 @@ cajobs last erros-5xx-otc                     # lê o relatório gerado
 cajobs command erros-5xx staging              # só a checagem, saída no terminal
 cajobs command enviar-5xx-slack --preview     # mostra a mensagem sem enviar
 cajobs command enviar-5xx-slack               # publica o último relatório
+cajobs run natureza-servicos                  # natureza legado × Nexus + publica no Slack
 ```
 
 ### Dentro do Claude Code
@@ -108,6 +114,8 @@ Abra uma sessão nesta pasta (`cd ~/repos/local/agents && claude`) e use:
 | `/erros-5xx [env] [--dias N \| --de D] [--ate D]` | lista 5xx + `status:error` do `order-to-cash-commercial` nas últimas 24h (ou nos últimos N dias, ou no período), com p95/5xx dos endpoints `/price-tables` nos dias UTC completos da janela (com vários dias, p95 = mediana das p95 diárias + pior dia) |
 | `/baseline-price-tables [--de AAAA-MM-DD] [--ate AAAA-MM-DD]` | baseline do legado (`inventory`) da tabela de preço por EP — default 15/09 → 14/10/2026 |
 | `/enviar-5xx-slack [--preview]` | envia o último relatório do `erros-5xx-otc` para `#o2c-commercial-reports` |
+| `/monitorar-natureza-servicos [--dias N \| --desde AAAA-MM-DD]` | natureza da operação dos serviços, legado × Nexus, das empresas com o dono alterado (default 3 dias); só gera o SQL de toque |
+| `/enviar-natureza-slack [--preview]` | envia o último relatório do `natureza-servicos` para `#commercial-divergencias-alerts` |
 | `/enviar-report-slack <relatório> <canal> [--titulo "…{data}"] [--preview]` | envia qualquer relatório para qualquer canal/DM |
 
 Parâmetros da skill `enviar-report-slack`:
@@ -122,11 +130,11 @@ Cada automação é um JSON em `automations/`:
 
 ```json
 {
-  "description": "5xx + status:error do order-to-cash-commercial nas últimas 24h (production)",
-  "prompt": "/erros-5xx production",
+  "description": "5xx + status:error do order-to-cash-commercial nos últimos 7 dias (production)",
+  "prompt": "/erros-5xx production --dias 7",
   "model": "sonnet",
   "timeout_minutes": 15,
-  "schedule": { "hour": 10, "minute": 0, "weekdays": [1, 2, 3, 4, 5] },
+  "schedule": { "hour": 8, "minute": 30, "weekdays": [1] },
   "after": ["enviar-5xx-slack"]
 }
 ```
@@ -147,6 +155,7 @@ Cada automação é um JSON em `automations/`:
 |---|---|---|
 | `baseline-price-tables` | manual | baseline do legado da tabela de preço (`cajobs run baseline-price-tables`) |
 | `erros-5xx-otc` | seg 08:30 | checa os erros dos últimos 7 dias (`--dias 7`) e a p95/5xx de `/price-tables` do `order-to-cash-commercial` em `production` e publica em `#o2c-commercial-reports` com o título `Report Semanal De Error De Commercial - DD/MM/AAAA` |
+| `natureza-servicos` | seg–sex 09:00 | natureza dos serviços legado × Nexus das empresas com o dono alterado nos últimos 3 dias; gera o SQL de toque (não executa), espera a VPN pelo `wait_for` e publica em `#commercial-divergencias-alerts` com o título `Natureza dos serviços: legado × Nexus - DD/MM/AAAA`. Precisa de `cadb login prod` válido e do script local |
 
 ### Criando uma nova automação
 
