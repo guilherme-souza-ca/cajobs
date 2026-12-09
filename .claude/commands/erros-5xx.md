@@ -19,6 +19,7 @@ Argumentos recebidos: `$ARGUMENTS` → `[env] [--dias N | --de AAAA-MM-DD] [--at
 Devolva o relatório do agent exatamente no formato que ele produz, sem resumir nem omitir tabelas.
 
 A resposta deve conter **somente** o relatório. Não acrescente nada antes nem depois dele — em especial:
+- nenhuma mensagem de espera ou de andamento (ex.: "Aguardando o agent…", "O agent ainda está consultando o Datadog"). O agent pode rodar em segundo plano: espere a notificação de que ele terminou **sem escrever nada** e só então responda com o relatório. Todo texto que você escrever, inclusive enquanto espera, entra no relatório publicado no Slack;
 - nenhum comentário sobre o ambiente/sessão (modo `sdk-cli`, não interativo, plugins como pattern-library, skills, hooks);
 - nenhuma menção a conectores/servidores MCP sem autenticação ou indisponíveis que não sejam o Datadog;
 - nenhum separador `---` ou nota de rodapé.

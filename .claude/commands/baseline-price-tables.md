@@ -16,4 +16,4 @@ Argumentos recebidos: `$ARGUMENTS` → `[--de AAAA-MM-DD] [--ate AAAA-MM-DD]`, e
 
 Devolva o relatório do agent exatamente no formato que ele produz, sem resumir nem omitir tabelas.
 
-A resposta deve conter **somente** o relatório: nada sobre o ambiente/sessão (`sdk-cli`, plugins, skills, hooks), conectores MCP indisponíveis, separadores `---` ou notas de rodapé. Exceção: se a consulta ao Datadog falhar, informe o erro dentro do próprio relatório.
+A resposta deve conter **somente** o relatório: nada sobre o ambiente/sessão (`sdk-cli`, plugins, skills, hooks), conectores MCP indisponíveis, separadores `---` ou notas de rodapé. Nenhuma mensagem de espera ou de andamento (ex.: "Aguardando o agent…"): se o agent rodar em segundo plano, espere a notificação de que ele terminou sem escrever nada, porque todo texto que você escrever entra no relatório. Exceção: se a consulta ao Datadog falhar, informe o erro dentro do próprio relatório.
